@@ -40,6 +40,35 @@ def _generate_and_add(item, deck: str) -> dict:
     return _anki.add_notes_batch(cards, deck).model_dump()
 
 
+def _synthesize(texts: list[str], voice: str = "") -> dict:
+    """Synthesize each text, store it in Anki's media collection, and describe the
+    result. An explicit voice applies to every text; otherwise each gets its own."""
+    from .tts import clean_text, generate_and_store_clips, random_voice
+
+    if not texts:
+        raise ValueError("no text given")
+    blank = [i for i, t in enumerate(texts) if not clean_text(t)]
+    if blank:
+        raise ValueError(f"text is empty after cleaning at index/indices {blank}")
+
+    voices = [voice or random_voice() for _ in texts]
+    clips = generate_and_store_clips(list(zip(texts, voices)), _anki)
+    return {
+        "results": [
+            {
+                "text": text,
+                "spoken": clean_text(text),  # what the voice actually says
+                "provider": clip.provider,  # "openrouter", or "edge" (also on fallback)
+                "model": clip.model,
+                "voice": clip.voice or "(model default)",
+                "sound_tag": f"[sound:{clip.filename}]",
+                "filename": clip.filename,
+            }
+            for text, clip in zip(texts, clips)
+        ]
+    }
+
+
 # ---------------------------------------------------------------------------
 # Deck / format discovery  (call these before generating cards)
 # ---------------------------------------------------------------------------
@@ -111,6 +140,35 @@ def add_card(
     return {"note_id": note_id, "added": note_id is not None}
 
 
+_CARD_FIELDS = (
+    "traditional",
+    "pinyin",
+    "meaning",
+    "part_of_speech",
+    "sentence_traditional",
+    "sentence_pinyin",
+    "sentence_meaning",
+)
+
+
+def _validate_cards(cards: list[dict]) -> None:
+    """Reject malformed card dicts with a message the caller can act on.
+
+    Indexing a missing key raised a bare KeyError, which the Hermes gateway
+    counts as a server failure and trips its circuit breaker after three.
+    """
+    problems = [
+        f"card {i} ({c.get('traditional') or 'no traditional'}): missing "
+        + ", ".join(missing)
+        for i, c in enumerate(cards)
+        if (missing := [f for f in _CARD_FIELDS if not c.get(f)])
+    ]
+    if problems:
+        raise ValueError(
+            "Every card needs " + ", ".join(_CARD_FIELDS) + ". " + "; ".join(problems)
+        )
+
+
 @mcp.tool()
 def add_cards(cards: list[dict], deck: str = "QA") -> dict:
     """Add multiple Chinese flashcards to Anki in a single batch. Defaults to the QA deck.
@@ -118,6 +176,8 @@ def add_cards(cards: list[dict], deck: str = "QA") -> dict:
     sentence_pinyin, sentence_meaning. Optional: sentence_audio, word_audio, tags."""
     from .models import ChineseCard
     from .tts import generate_and_store, random_voice
+
+    _validate_cards(cards)
 
     target_deck = deck
     next_key = _anki.next_key()
@@ -349,6 +409,49 @@ def regenerate_audio(note_ids: list[int]) -> dict:
     Use after editing Traditional or SentenceTraditional, or to fill in cards
     reported by find_cards_missing_audio."""
     return _staging.regenerate_audio(note_ids)
+
+
+@mcp.tool()
+def list_tts_voices() -> dict:
+    """Say which TTS provider and model card audio comes from, and list the house
+    Edge voices. With OPENROUTER_TTS_KEY set, clips come from OpenRouter (default
+    model fish-audio/s2.1-pro-free:free, which picks its own voice); otherwise, or
+    when an OpenRouter call fails, from edge-tts with the given Edge voice id.
+    Set TTS_PROVIDER=edge to force edge-tts, TTS_OPENROUTER_MODEL to change model."""
+    from .tts import VOICES, provider_info
+
+    return {
+        **provider_info(),
+        "preferred": VOICES,
+        "default": "random pick from preferred (used on the edge path and on fallback)",
+    }
+
+
+@mcp.tool()
+def synthesize_audio(text: str, voice: str = "") -> dict:
+    """Synthesize arbitrary text to speech and store it in Anki's media collection.
+    Use this for standalone audio — a single word, a phrase, anything — without
+    creating a card. Returns the [sound:...] tag to paste into any note field
+    (e.g. via update_note_fields) plus the media filename, and the provider,
+    model and voice that actually produced the clip.
+
+    Clips come from OpenRouter when OPENROUTER_TTS_KEY is set (see
+    list_tts_voices), else from edge-tts. `voice` is an Edge/Azure voice id: it
+    is used on the edge path and when OpenRouter fails for this clip, and
+    defaults to a random pick from the preferred zh-TW voices. Cloze markers,
+    HTML and SSML tags are stripped before synthesis."""
+    return _synthesize([text], voice)["results"][0]
+
+
+@mcp.tool()
+def synthesize_batch(texts: list[str], voice: str = "") -> dict:
+    """Synthesize many texts in one call — much faster than repeated synthesize_audio
+    calls, since generation runs concurrently. Every text uses the same Edge voice
+    when one is given; otherwise each gets its own random preferred voice. Each
+    result says which provider and model produced it: OpenRouter when
+    OPENROUTER_TTS_KEY is set, edge-tts otherwise or for any clip that failed there.
+    Returns one result per input, in order."""
+    return _synthesize(texts, voice)
 
 
 @mcp.tool()

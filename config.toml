@@ -21,3 +21,11 @@ hsk_deck = "Chinese::HSK"
 
 # Decks scanned to build the learner's "known words" set.
 study_decks = ["Chinese"]
+
+# Text-to-speech. With OPENROUTER_TTS_KEY set in the environment, clips come
+# from OpenRouter; without it (or when a request fails) they come from edge-tts.
+# All optional; uncomment to change. Env vars of the same name (upper case) win.
+# tts_provider = "auto"            # "edge" forces edge-tts
+# tts_openrouter_model = "fish-audio/s2.1-pro-free:free"
+# tts_openrouter_voice = ""        # empty: the model's own voice
+# tts_openrouter_concurrency = 4

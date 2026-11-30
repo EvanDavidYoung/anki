@@ -52,6 +52,23 @@ study_decks  = ["My Chinese Deck"]
 Anything set in `.env` overrides `config.toml`, so you can keep the checked-in
 file generic and put your personal deck names in `.env`.
 
+#### Card audio (TTS)
+
+Audio comes from OpenRouter's speech endpoint when `OPENROUTER_TTS_KEY` is set in the
+environment, using the free `fish-audio/s2.1-pro-free:free` model. Without the key, or
+whenever an OpenRouter call fails (timeout, error status, non-audio reply), that clip
+falls back to edge-tts with the Edge voice the caller asked for, and a warning is logged.
+
+| Setting | Purpose |
+| --- | --- |
+| `TTS_PROVIDER` | `auto` (default) or `edge` to always use edge-tts |
+| `TTS_OPENROUTER_MODEL` | OpenRouter speech model id |
+| `TTS_OPENROUTER_VOICE` | OpenRouter voice; empty lets the model choose |
+| `TTS_OPENROUTER_CONCURRENCY` | Max simultaneous OpenRouter requests (default 4) |
+
+These can also go in `config.toml` in lower case. The key itself is read only from the
+environment.
+
 ### Running the MCP server
 
 ```bash
