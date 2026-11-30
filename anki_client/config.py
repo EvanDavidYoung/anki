@@ -79,3 +79,49 @@ class Settings(BaseSettings):
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     return Settings()
+
+
+class TTSSettings(BaseSettings):
+    """Text-to-speech settings. Every field is optional, so TTS works from
+    standalone scripts without the LLM settings that `Settings` requires.
+
+    The OpenRouter key itself is not a setting: it is read only from the
+    OPENROUTER_TTS_KEY environment variable, so it never lands in config.toml.
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=str(_PROJECT_ROOT / ".env"),
+        extra="ignore",
+    )
+
+    # "auto": OpenRouter when OPENROUTER_TTS_KEY is set, else edge-tts.
+    # "edge": always edge-tts. "openrouter": same as auto (falls back per clip).
+    tts_provider: str = "auto"
+    tts_openrouter_model: str = "fish-audio/s2.1-pro-free:free"
+    # Empty sends no voice field; the default model picks its own.
+    tts_openrouter_voice: str = ""
+    # Cap on simultaneous OpenRouter requests; excess clips wait their turn.
+    tts_openrouter_concurrency: int = Field(default=4, ge=1)
+    tts_openrouter_timeout: float = 30.0
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return (
+            init_settings,
+            env_settings,
+            dotenv_settings,
+            TomlConfigSettingsSource(settings_cls, toml_file=str(_PROJECT_ROOT / "config.toml")),
+            file_secret_settings,
+        )
+
+
+def get_tts_settings() -> TTSSettings:
+    """Read fresh each call: cheap, and lets env changes take effect immediately."""
+    return TTSSettings()
